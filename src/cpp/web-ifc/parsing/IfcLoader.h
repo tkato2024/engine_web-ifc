@@ -52,27 +52,27 @@ namespace webifc::parsing
       std::string GetExpandedUUIDArgument() const;
       double GetDoubleArgument() const;
       int64_t GetIntArgument() const;
-      int64_t GetIntArgument(const uint32_t tapeOffset) const;
-      double GetDoubleArgument(const uint32_t tapeOffset) const;
+      int64_t GetIntArgument(const size_t tapeOffset) const;
+      double GetDoubleArgument(const size_t tapeOffset) const;
       std::string_view  GetDoubleArgumentAsString() const;
       double GetOptionalDoubleParam(double defaultValue) const;
       uint32_t GetRefArgument() const;
-      uint32_t GetRefArgument(const uint32_t tapeOffset) const;
+      uint32_t GetRefArgument(const size_t tapeOffset) const;
       uint32_t GetOptionalRefArgument() const;
       IfcTokenType GetTokenType() const;
-      IfcTokenType GetTokenType(const uint32_t tapeOffset) const;
-      const std::vector<uint32_t> GetSetArgument() const;
+      IfcTokenType GetTokenType(const size_t tapeOffset) const;
+      const std::vector<size_t> GetSetArgument() const;
       std::vector<uint32_t> GetAllLines() const;
-      const std::vector<std::vector<uint32_t>> GetSetListArgument() const;
+      const std::vector<std::vector<size_t>> GetSetListArgument() const;
       void MoveToArgumentOffset(const uint32_t expressID, const uint32_t argumentIndex) const;
       uint32_t GetNoLineArguments(uint32_t expressID) const;
       void StepBack() const;
       IFC_SCHEMA GetSchema() const;
       void Push(void *v, const uint64_t size);
       uint64_t GetTotalSize() const;
-      void UpdateLineTape(const uint32_t expressID, const uint32_t type, const uint32_t start);
-      void AddHeaderLineTape(const uint32_t type, const uint32_t start);
-      void UpdateHeaderLineTape(const uint32_t lineID, const uint32_t start);
+      void UpdateLineTape(const uint32_t expressID, const uint32_t type, const size_t start);
+      void AddHeaderLineTape(const uint32_t type, const size_t start);
+      void UpdateHeaderLineTape(const uint32_t lineID, const size_t start);
       uint32_t GetCurrentLineExpressID() const;
       void RemoveLine(const uint32_t expressID);
       uint64_t GetRevision() const { return _revision; }
@@ -90,7 +90,7 @@ namespace webifc::parsing
       struct IfcLine 
       {
         uint32_t ifcType;
-        uint32_t tapeOffset;
+        size_t tapeOffset;
       };
       struct ForwardReference
       {
@@ -110,7 +110,7 @@ namespace webifc::parsing
       void ParseLines();
       std::vector<IfcLine> OrderedHeaderLines() const;
       void ArgumentOffset(const uint32_t argumentIndex) const;      
-      std::vector<ForwardReference> CollectLineReferences(uint32_t tapeOffset) const;
+      std::vector<ForwardReference> CollectLineReferences(size_t tapeOffset) const;
       void CollectReferencesFromCurrentValue(std::unordered_set<uint32_t> &references) const;
       void WriteLines(const std::vector<IfcLine> &lines, std::ostringstream &output, const std::function<void(char *, size_t)> &outputData, uint32_t &linesWritten) const;
       

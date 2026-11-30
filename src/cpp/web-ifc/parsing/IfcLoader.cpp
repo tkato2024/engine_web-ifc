@@ -112,7 +112,7 @@ IFC_SCHEMA IfcLoader::GetSchema() const
    if (lines.empty()) return IFC2X3;
    MoveToHeaderLineArgument(lines[0], 0);
    const auto& maps = _schemaManager.GetAvailableSchemaMaps();
-   for (uint32_t offset : GetSetArgument())
+   for (size_t offset : GetSetArgument())
    {
       IfcTokenType t = GetTokenType(offset);
       if (t != IfcTokenType::STRING && t != IfcTokenType::LABEL) continue;
@@ -341,7 +341,7 @@ IFC_SCHEMA IfcLoader::GetSchema() const
   			_lines.reserve(_tokenStream->GetNoLines());
         uint32_t currentIfcType = 0;
   			uint32_t currentExpressID = 0;
-  			uint32_t currentTapeOffset = 0;
+			size_t currentTapeOffset = 0;
   			while (!_tokenStream->IsAtEnd())
   			{
           IfcTokenType t = static_cast<IfcTokenType>(_tokenStream->Read<char>());
@@ -510,7 +510,7 @@ IFC_SCHEMA IfcLoader::GetSchema() const
        return std::stoll(std::string(str));
    }
 
-  int64_t IfcLoader::GetIntArgument(const uint32_t tapeOffset) const
+  int64_t IfcLoader::GetIntArgument(const size_t tapeOffset) const
   {
     _tokenStream->MoveTo(tapeOffset);
     return GetIntArgument();
@@ -520,7 +520,7 @@ IFC_SCHEMA IfcLoader::GetSchema() const
   {
       if (_lines.size()==0) return 0;
       uint32_t prevLine = 0;
-      uint32_t pos = _tokenStream->GetReadOffset();
+      size_t pos = _tokenStream->GetReadOffset();
       for (const auto & [key, value] : _lines) {
          if (value.tapeOffset > pos) break;
          prevLine = key;
@@ -538,13 +538,13 @@ IFC_SCHEMA IfcLoader::GetSchema() const
      	return _tokenStream->Read<uint32_t>();
    }
    
-  uint32_t IfcLoader::GetRefArgument(const uint32_t tapeOffset) const
+  uint32_t IfcLoader::GetRefArgument(const size_t tapeOffset) const
 	{
 			_tokenStream->MoveTo(tapeOffset);
 			return GetRefArgument();
 	}
     
-  double IfcLoader::GetDoubleArgument(const uint32_t tapeOffset) const
+  double IfcLoader::GetDoubleArgument(const size_t tapeOffset) const
 	{
 		_tokenStream->MoveTo(tapeOffset);
 		return GetDoubleArgument();
@@ -560,7 +560,7 @@ IFC_SCHEMA IfcLoader::GetSchema() const
       _lines.erase(lineIt);
   }
   
-  void IfcLoader::UpdateLineTape(const uint32_t expressID, const uint32_t type, const uint32_t start)
+  void IfcLoader::UpdateLineTape(const uint32_t expressID, const uint32_t type, const size_t start)
   {
       ++_revision;
       const auto lineIt = _lines.find(expressID);
@@ -582,7 +582,7 @@ IFC_SCHEMA IfcLoader::GetSchema() const
       }
   }
 
-  void IfcLoader::AddHeaderLineTape(const uint32_t type, const uint32_t start)
+  void IfcLoader::AddHeaderLineTape(const uint32_t type, const size_t start)
   {
       ++_revision;
     
@@ -592,7 +592,7 @@ IFC_SCHEMA IfcLoader::GetSchema() const
       _headerLines.push_back(l);
   }
 
-  void IfcLoader::UpdateHeaderLineTape(const uint32_t lineID, const uint32_t start)
+  void IfcLoader::UpdateHeaderLineTape(const uint32_t lineID, const size_t start)
   {
       ++_revision;
       _headerLines.at(lineID).tapeOffset = start;
@@ -613,7 +613,7 @@ IFC_SCHEMA IfcLoader::GetSchema() const
       return lines;
   }
   
-  IfcTokenType IfcLoader::GetTokenType(uint32_t tapeOffset) const
+  IfcTokenType IfcLoader::GetTokenType(size_t tapeOffset) const
   {
     _tokenStream->MoveTo(tapeOffset);
     return GetTokenType();
@@ -652,9 +652,9 @@ IFC_SCHEMA IfcLoader::GetSchema() const
      return _tokenStream->GetTotalSize();
    }
      
-   const std::vector<uint32_t> IfcLoader::GetSetArgument() const
+   const std::vector<size_t> IfcLoader::GetSetArgument() const
    { 
-     std::vector<uint32_t> tapeOffsets;
+     std::vector<size_t> tapeOffsets;
      tapeOffsets.reserve(4);
 
      // The cursor must be on the SET_BEGIN of the list. Anything else (a reference,
@@ -675,7 +675,7 @@ IFC_SCHEMA IfcLoader::GetSchema() const
              spdlog::error("[GetSetArgument()] unexpected end of file {}", GetCurrentLineExpressID());
              break;
          }
-         uint32_t offset = _tokenStream->GetReadOffset();
+         size_t offset = _tokenStream->GetReadOffset();
          IfcTokenType t = static_cast<IfcTokenType>(_tokenStream->Read<char>());
 
          switch (t) {
@@ -713,9 +713,9 @@ IFC_SCHEMA IfcLoader::GetSchema() const
      return tapeOffsets;
    }
    
-   const std::vector<std::vector<uint32_t>> IfcLoader::GetSetListArgument() const
+   const std::vector<std::vector<size_t>> IfcLoader::GetSetListArgument() const
    { 
-     std::vector<std::vector<uint32_t>> tapeOffsets;
+     std::vector<std::vector<size_t>> tapeOffsets;
    	 // The cursor must be on the SET_BEGIN of the list (see GetSetArgument)
    	 if (GetTokenType() != IfcTokenType::SET_BEGIN)
    	 {
@@ -724,7 +724,7 @@ IFC_SCHEMA IfcLoader::GetSchema() const
    	 	return tapeOffsets;
    	 }
    	 int depth = 1;
-   	 std::vector<uint32_t> tempSet;
+	std::vector<size_t> tempSet;
 
      	while (true)
      	{
@@ -734,7 +734,7 @@ IFC_SCHEMA IfcLoader::GetSchema() const
      			spdlog::error("[GetSetListArgument()] unexpected end of file {}", GetCurrentLineExpressID());
      			break;
      		}
-     		uint32_t offset = _tokenStream->GetReadOffset();
+		size_t offset = _tokenStream->GetReadOffset();
      		IfcTokenType t = static_cast<IfcTokenType>(_tokenStream->Read<char>());
 
      		if (t == IfcTokenType::LINE_END)
@@ -745,7 +745,7 @@ IFC_SCHEMA IfcLoader::GetSchema() const
      		}
      		else if (t == IfcTokenType::SET_BEGIN)
      		{
-     			tempSet = std::vector<uint32_t>();
+			tempSet = std::vector<size_t>();
      			depth++;
      		}
      		else if (t == IfcTokenType::SET_END)
@@ -753,7 +753,7 @@ IFC_SCHEMA IfcLoader::GetSchema() const
      			if (tempSet.size() > 0)
      			{
      				tapeOffsets.push_back(tempSet);
-     				tempSet = std::vector<uint32_t>();
+				tempSet = std::vector<size_t>();
      			}
      			depth--;
      		}
@@ -953,7 +953,7 @@ IFC_SCHEMA IfcLoader::GetSchema() const
       return new IfcLoader(_maxExpressId, _lineWriterBuffer,_schemaManager,  _tokenStream->Clone(), _lines, _headerLines, _ifcTypeToExpressID);
     }
 
-    std::vector<IfcLoader::ForwardReference> IfcLoader::CollectLineReferences(uint32_t tapeOffset) const
+    std::vector<IfcLoader::ForwardReference> IfcLoader::CollectLineReferences(size_t tapeOffset) const
     {
       std::vector<ForwardReference> references;
       auto currentOffset = _tokenStream->GetReadOffset();
