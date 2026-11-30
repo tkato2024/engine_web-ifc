@@ -1556,7 +1556,7 @@ namespace webifc::geometry
     return IfcCurve();
   }
 
-  IfcTrimmingSelect IfcGeometryLoader::GetTrimSelect(uint32_t DIM, std::vector<uint32_t> &tapeOffsets) const
+  IfcTrimmingSelect IfcGeometryLoader::GetTrimSelect(uint32_t DIM, std::vector<size_t> &tapeOffsets) const
   {
     IfcTrimmingSelect ts;
 

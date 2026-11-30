@@ -937,7 +937,7 @@ bool WriteHeaderLine(uint32_t modelID, uint32_t type, emscripten::val parameters
         return false;
     }
     auto loader = manager.GetIfcLoader(modelID);
-    uint32_t start = loader->GetTotalSize();
+    size_t start = static_cast<size_t>(loader->GetTotalSize());
     std::string ifcName = manager.GetSchemaManager().IfcTypeCodeToType(type);
     std::transform(ifcName.begin(), ifcName.end(), ifcName.begin(), ::toupper);
     loader->Push<uint8_t>(webifc::parsing::IfcTokenType::LABEL);
@@ -975,7 +975,7 @@ bool WriteLine(uint32_t modelID, uint32_t expressID, uint32_t type, emscripten::
         return false;
     }
     auto loader = manager.GetIfcLoader(modelID);
-    uint32_t start = loader->GetTotalSize();
+    size_t start = static_cast<size_t>(loader->GetTotalSize());
 
     // line ID
     loader->Push<uint8_t>(webifc::parsing::IfcTokenType::REF);

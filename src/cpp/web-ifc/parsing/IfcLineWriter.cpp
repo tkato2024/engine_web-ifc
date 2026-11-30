@@ -331,16 +331,14 @@ namespace webifc::parsing
       appendToken(line, IfcTokenType::SET_END);
       appendToken(line, IfcTokenType::LINE_END);
 
-      const uint64_t start = loader.GetTotalSize();
-      if (start > std::numeric_limits<uint32_t>::max() ||
-          static_cast<uint64_t>(line.size()) >
-              std::numeric_limits<uint32_t>::max() - start)
+      const size_t start = static_cast<size_t>(loader.GetTotalSize());
+      if (line.size() > std::numeric_limits<size_t>::max() - start)
       {
-        throw std::overflow_error("IFC tape exceeds uint32_t offsets");
+        throw std::overflow_error("IFC tape exceeds size_t offsets");
       }
 
       loader.Push(line.data(), line.size());
-      loader.UpdateLineTape(expressID, type, static_cast<uint32_t>(start));
+      loader.UpdateLineTape(expressID, type, start);
     }
 
     uint32_t headerArgumentCount(uint32_t type)
@@ -352,17 +350,16 @@ namespace webifc::parsing
     }
 
     // Closes a header line, writes it to the tape and returns its start offset.
-    uint32_t pushHeaderLine(IfcLoader &loader, std::vector<uint8_t> &line)
+    size_t pushHeaderLine(IfcLoader &loader, std::vector<uint8_t> &line)
     {
       appendToken(line, IfcTokenType::SET_END);
       appendToken(line, IfcTokenType::LINE_END);
 
-      const uint64_t start = loader.GetTotalSize();
-      if (start > std::numeric_limits<uint32_t>::max() ||
-          static_cast<uint64_t>(line.size()) > std::numeric_limits<uint32_t>::max() - start)
-        throw std::overflow_error("IFC tape exceeds uint32_t offsets");
+      const size_t start = static_cast<size_t>(loader.GetTotalSize());
+      if (line.size() > std::numeric_limits<size_t>::max() - start)
+        throw std::overflow_error("IFC tape exceeds size_t offsets");
       loader.Push(line.data(), line.size());
-      return static_cast<uint32_t>(start);
+      return start;
     }
 
     std::vector<uint8_t> buildLine(IfcLoader &loader, uint32_t expressID,
