@@ -156,6 +156,8 @@ namespace webifc::parsing
             	IfcTokenChunk(const size_t chunkSize, const size_t startRef, const size_t fileStartRef, IfcTokenStream::IfcFileStream *_fileStream);
               bool Clear(bool force);
               bool Clear();
+              bool MapToTemporaryFile();
+              inline bool IsMapped() const { return _mapped; }
               std::string_view ReadString(const size_t ptr,const size_t size);
               inline bool IsLoaded() { return _loaded; }
               inline bool HasParseError() const { return _parseFailed; }
@@ -192,6 +194,7 @@ namespace webifc::parsing
             private:
               void Load();
               bool _loaded=false;
+              bool _mapped=false;
               bool _parseFailed=false;
               size_t _currentSize=0;
               size_t _startRef=0;

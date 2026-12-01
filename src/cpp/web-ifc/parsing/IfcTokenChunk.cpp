@@ -6,6 +6,13 @@
 #include "IfcTokenStream.h"
 #include "StepBinary.h"
 #include <spdlog/spdlog.h>
+#if defined(__linux__) || defined(__APPLE__)
+#include <cerrno>
+#include <cstdlib>
+#include <string>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 namespace webifc::parsing
 {
@@ -20,8 +27,17 @@ namespace webifc::parsing
 
   bool IfcTokenStream::IfcTokenChunk::Clear(bool force)
   {
+    if (_mapped && !force) return false;
     if (_fileStream==nullptr && !force) return false; 
-    if (_chunkData!=nullptr) { delete[] _chunkData; _chunkData = nullptr; }
+    if (_chunkData!=nullptr) {
+#if defined(__linux__) || defined(__APPLE__)
+      if (_mapped) munmap(_chunkData, _currentSize);
+      else
+#endif
+        delete[] _chunkData;
+      _chunkData = nullptr;
+      _mapped = false;
+    }
     _loaded=false;
     return true;
   }
@@ -29,6 +45,39 @@ namespace webifc::parsing
   bool IfcTokenStream::IfcTokenChunk::Clear()
   {
     return Clear(false);
+  }
+
+  bool IfcTokenStream::IfcTokenChunk::MapToTemporaryFile()
+  {
+#if defined(__linux__) || defined(__APPLE__)
+    if (_currentSize == 0) return true;
+    const char *tmpdir = std::getenv("TMPDIR");
+    std::string path = std::string(tmpdir && *tmpdir ? tmpdir : "/tmp") + "/web-ifc-tape-XXXXXX";
+    int fd = mkstemp(path.data());
+    if (fd < 0) { spdlog::error("Failed to create token tape temporary file"); return false; }
+    if (unlink(path.c_str()) != 0) {
+      spdlog::error("Failed to unlink token tape temporary file");
+      close(fd);
+      return false;
+    }
+    size_t written = 0;
+    while (written < _currentSize) {
+      ssize_t count = write(fd, _chunkData + written, _currentSize - written);
+      if (count < 0 && errno == EINTR) continue;
+      if (count <= 0) { spdlog::error("Failed to write token tape temporary file"); close(fd); return false; }
+      written += static_cast<size_t>(count);
+    }
+    void *mapped = mmap(nullptr, _currentSize, PROT_READ, MAP_SHARED, fd, 0);
+    close(fd);
+    if (mapped == MAP_FAILED) { spdlog::error("Failed to map token tape temporary file"); return false; }
+    delete[] _chunkData;
+    _chunkData = static_cast<uint8_t *>(mapped);
+    _mapped = true;
+    return true;
+#else
+    // Without mmap the tape stays in memory.
+    return true;
+#endif
   }
   
   std::string_view IfcTokenStream::IfcTokenChunk::ReadString(const size_t ptr,const size_t size) 
