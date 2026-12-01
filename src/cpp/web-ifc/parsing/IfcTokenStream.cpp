@@ -4,6 +4,7 @@
  
 #include <vector>
 #include <istream>
+#include <stdexcept>
 #include "IfcTokenStream.h"
 
 namespace webifc::parsing
@@ -38,6 +39,12 @@ namespace webifc::parsing
           checkMemory();
           IfcTokenChunk chunk(_chunkSize,tokenOffset,_fileStream->GetRef(),_fileStream);
           if (chunk.HasParseError())
+          {
+              chunk.Clear(true);
+              _fileStream->Clear();
+              return false;
+          }
+          if (!chunk.MapToTemporaryFile())
           {
               chunk.Clear(true);
               _fileStream->Clear();
@@ -137,7 +144,7 @@ namespace webifc::parsing
         _chunks.emplace_back(_chunkSize,0,0,_fileStream);
         _activeChunks++;
       }
-      if ( _chunks.back().TokenSize() + size > _chunks.back().GetMaxSize())
+      if ( _chunks.back().IsMapped() || _chunks.back().TokenSize() + size > _chunks.back().GetMaxSize())
       {
         checkMemory();
         size_t fsRef = 0;
@@ -160,6 +167,7 @@ namespace webifc::parsing
   }
 
   IfcTokenStream * IfcTokenStream::Clone() {
+    if (!_chunks.empty() && _chunks.front().IsMapped()) throw std::runtime_error("Cloning a memory-mapped token tape is not supported");
     IfcTokenStream * newStream = new IfcTokenStream(_activeChunks,_maxChunks,_chunks,_fileStream->Clone());
     return newStream;
   }
