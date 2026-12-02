@@ -287,6 +287,7 @@ namespace webifc::geometry
                         }
                     }
 
+                    // if no color found, check material itself
                     if (!styledItemColor)
                     {
                         styledItemColor = _geometryLoader.GetColor(item.second);
@@ -1393,8 +1394,7 @@ namespace webifc::geometry
                 glm::dvec3 fixedReference = _geometryLoader.GetDirection(fixedReferenceID);
 
                 // Check for valid profile and directrix
-                if (profile.curve.points.empty() || directrix.points.size() < 2)
-                {
+                if (profile.curve.points.empty() || directrix.points.size() < 2) {
                     spdlog::error("[GetMesh({})] Invalid profile or directrix for IFCFIXEDREFERENCESWEPTAREASOLID", expressID);
                     return mesh;
                 }
@@ -1831,11 +1831,11 @@ namespace webifc::geometry
             }
             case schema::IFCCIRCLE:
             case schema::IFCCOMPOSITECURVE:
-            case schema::IFCCURVESEGMENT:            
             case schema::IFCPOLYLINE:
             case schema::IFCINDEXEDPOLYCURVE:
             case schema::IFCTRIMMEDCURVE:
             case schema::IFCGRADIENTCURVE:
+            case schema::IFCCURVESEGMENT:
             case schema::IFCCLOTHOID:
             case schema::IFCLINE:
             case schema::IFCSEGMENTEDREFERENCECURVE:

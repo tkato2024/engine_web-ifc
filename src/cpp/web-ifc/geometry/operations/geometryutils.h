@@ -17,7 +17,6 @@
 #include <array>
 #include <cstdint>
 #include <limits>
-#include <string>
 #include <spdlog/spdlog.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include "../representation/geometry.h"

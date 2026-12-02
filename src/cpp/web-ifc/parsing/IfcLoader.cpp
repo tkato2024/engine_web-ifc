@@ -278,7 +278,7 @@ IFC_SCHEMA IfcLoader::GetSchema() const
         }
       }
    }
-
+   
    void IfcLoader::SaveFile(std::ostream &outputData, bool orderLinesByExpressID) const
    { 
      SaveFile([&](char* src, size_t srcSize) {
