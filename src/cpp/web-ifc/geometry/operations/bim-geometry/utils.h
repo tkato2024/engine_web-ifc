@@ -1122,7 +1122,6 @@ namespace bimGeometry
 
 		// compute curve for each part of the directrix
 		std::vector<std::vector<glm::dvec3>> curves;
-		std::vector<glm::dmat4> transforms;
 
 		for (size_t i = 0; i < dpts.size(); i++)
 		{
@@ -1152,6 +1151,7 @@ namespace bimGeometry
                 if (glm::dot(n1, n2) < -COPLANAR_MIN_COS) return geom;
                 planeNormal = glm::normalize(n1 + n2);
                 directrixSegmentNormal = n1;
+
 				planeOrigin = dpts[i];
 			}
 
