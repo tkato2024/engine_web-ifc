@@ -3099,7 +3099,7 @@ namespace webifc::geometry
       {
           // previous segment's end point for continuity check
           glm::dvec3 previousSegmentEndPoint = curve.points[curvePointsOffset - 1];
-
+                    
           bool connectTranslate = false;
           if ((Transition.compare("CONTSAMEGRADIENTSAMECURVATURE") == 0 || Transition.compare("CONTSAMEGRADIENT") == 0))
           {
@@ -5031,6 +5031,7 @@ namespace webifc::geometry
 
     return {axis, pos};
   }
+
 
   double IfcGeometryLoader::ReadLenghtMeasure() const
   {

@@ -78,7 +78,7 @@ namespace webifc::geometry
 
     struct ComputeCurveParams {
 		ComputeCurveParams() = default;
-        ComputeCurveParams(const ComputeCurveParams& other) {
+		ComputeCurveParams(const ComputeCurveParams& other) {
 			dimensions = other.dimensions;
 			ignorePlacement = other.ignorePlacement;
 			edge = other.edge;
