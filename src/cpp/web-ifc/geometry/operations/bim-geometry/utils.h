@@ -320,13 +320,15 @@ namespace bimGeometry
 	inline Curve GetEllipseCurve(float radiusX, float radiusY, int numSegments, glm::dmat3 placement = glm::dmat3(1), double startRad = 0, double endRad = CONST_PI * 2, bool swap = true, bool normalToCenterEnding = false)
 	{
 		Curve c;
-		const bool closed = equals(std::abs(endRad - startRad), CONST_PI * 2, EPS_TINY_CURVE);
-		numSegments = std::max(3, numSegments);
+        const bool fullCircle = equals(std::abs(endRad - startRad), CONST_PI * 2, EPS_TINY_CURVE);
+        numSegments = std::max(3, numSegments);
+        // A full circle has numSegments sides and repeats its first point at the end.
+        const int numPoints = fullCircle ? numSegments + 1 : numSegments;
 		if (normalToCenterEnding)
 		{
 			double sweep_angle = (endRad - startRad);
 
-			double step = sweep_angle / (numSegments - 1);
+			double step = sweep_angle / (numPoints - 1);
 
 			if (endRad > startRad)
 			{
@@ -339,9 +341,9 @@ namespace bimGeometry
 				endRad -= step / 2;
 			}
 
-			for (int i = 0; i < numSegments; i++)
+			for (int i = 0; i < numPoints; i++)
 			{
-				double ratio = static_cast<double>(i) / (numSegments - 1);
+				double ratio = static_cast<double>(i) / (numPoints - 1);
 				double angle = startRad + ratio * (endRad - startRad);
 
 				glm::dvec2 circleCoordinate;
@@ -366,7 +368,7 @@ namespace bimGeometry
 			c.points[c.points.size() - 1] = (c.points[c.points.size() - 1] + c.points[c.points.size() - 2]) * 0.5;
 
 			// check for a closed curve
-			if (closed)
+			if (fullCircle)
 			{
 				c.points.back() = c.points.front();
 
@@ -378,12 +380,10 @@ namespace bimGeometry
 		}
 		else
 		{
-			const double sweep = (endRad - startRad);
-			const int denom = closed ? numSegments : (numSegments - 1);
-			const double step = sweep / static_cast<double>(denom);			
-			for (int i = 0; i < numSegments; i++)
+			for (int i = 0; i < numPoints; i++)
 			{
-				double angle = startRad + step * static_cast<double>(i);
+				double ratio = static_cast<double>(i) / (numPoints - 1);
+				double angle = startRad + ratio * (endRad - startRad);
 
 				glm::dvec2 circleCoordinate;
 				if (swap)
@@ -403,9 +403,9 @@ namespace bimGeometry
 			}
 
 			// check for a closed curve
-			if (closed)
+			if (fullCircle)
 			{
-				c.points.push_back(c.points[0]);
+				c.points.back() = c.points.front();
 
 				if (MatrixFlipsTriangles(placement))
 				{
