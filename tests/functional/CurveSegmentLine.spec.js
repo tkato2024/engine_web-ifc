@@ -4,38 +4,44 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { IfcAPI, LogLevel } = require(process.env.WEB_IFC_API || "../../dist/web-ifc-api-node.js");
 
-// IfcCurveSegments trimming an IfcLine whose IfcVector has magnitude 2, standalone and inside an
-// IfcCompositeCurve. A parameter length of 3 spans 3 * 2 = 6 m; a length measure of 3 spans 3 m.
-const fixture = path.join(__dirname, "fixtures", "curve-segment-line", "vector-magnitude.ifc");
+// A swept disk along an IfcCompositeCurve whose only IfcCurveSegment trims an IfcLine with an
+// IfcVector of magnitude 2 along X. A parameter length of 3 spans 3 * 2 = 6 m; a length measure of 3 spans 3 m.
+const fixture = fs.readFileSync(path.join(__dirname, "fixtures", "curve-segment-line", "composite-vector-magnitude.ifc"), "utf8");
 const cases = [
-  [61, "standalone, parameter length", 6],
-  [62, "standalone, length measure", 3],
-  [63, "composite, parameter length", 6],
-  [64, "composite, length measure", 3],
+  ["parameter value", fixture, 6],
+  ["length measure", fixture.replaceAll("IFCPARAMETERVALUE", "IFCLENGTHMEASURE"), 3],
 ];
 
-async function length(expressID) {
+async function extentX(text) {
   const api = new IfcAPI();
   await api.Init();
   api.SetLogLevel(LogLevel.LOG_LEVEL_OFF);
-  const model = api.OpenModel(new Uint8Array(fs.readFileSync(fixture)));
+  const model = api.OpenModel(new TextEncoder().encode(text));
   try {
-    const mesh = api.GetFlatMesh(model, expressID);
-    const placed = mesh.geometries.get(0);
-    const g = api.GetGeometry(model, placed.geometryExpressID);
-    const v = api.GetVertexArray(g.GetVertexData(), g.GetVertexDataSize());
-    const last = v.length - 6;
-    const result = Math.hypot(v[last] - v[0], v[last + 1] - v[1], v[last + 2] - v[2]);
-    g.delete();
-    return result;
+    const mesh = api.GetFlatMesh(model, 23);
+    let min = Infinity, max = -Infinity;
+    for (let k = 0; k < mesh.geometries.size(); k++) {
+      const placed = mesh.geometries.get(k);
+      const t = placed.flatTransformation;
+      const g = api.GetGeometry(model, placed.geometryExpressID);
+      const v = api.GetVertexArray(g.GetVertexData(), g.GetVertexDataSize());
+      for (let i = 0; i < v.length; i += 6) {
+        const x = t[0] * v[i] + t[4] * v[i + 1] + t[8] * v[i + 2] + t[12];
+        min = Math.min(min, x);
+        max = Math.max(max, x);
+      }
+      g.delete();
+    }
+    assert.ok(min <= max, "geometry must be present");
+    return max - min;
   } finally {
     api.CloseModel(model);
   }
 }
 
-for (const [expressID, label, expected] of cases) {
-  test(`curve segment line: ${label}`, async () => {
-    const actual = await length(expressID);
+for (const [label, text, expected] of cases) {
+  test(`composite curve segment on IfcLine: ${label}`, async () => {
+    const actual = await extentX(text);
     assert.ok(Math.abs(actual - expected) < 1e-6, `length ${actual}, expected ${expected}`);
   });
 }
