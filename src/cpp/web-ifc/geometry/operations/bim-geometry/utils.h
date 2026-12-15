@@ -1,4 +1,5 @@
 #include <array>
+#include <cmath>
 #include <vector>
 #include <algorithm>
 #include <cmath>
@@ -263,9 +264,42 @@ namespace bimGeometry
 		return glm::determinant(mat) < 0;
 	}
 
+	// Elevation of the vertical profile (x = distance along, y = elevation) at distance `station`,
+	// interpolated linearly between its vertices and clamped to its first and last elevation.
+	inline double VerticalElevationAt(const std::vector<glm::dvec3> &vertical, double station)
+	{
+		if (station <= vertical.front().x)
+		{
+			return vertical.front().y;
+		}
+		for (size_t i = 1; i < vertical.size(); ++i)
+		{
+			const auto &a = vertical[i - 1];
+			const auto &b = vertical[i];
+			if (b.x >= station)
+			{
+				double span = b.x - a.x;
+				if (span <= EPS_BIG)
+				{
+					return b.y;
+				}
+				double ratio = (station - a.x) / span;
+				return a.y * (1.0 - ratio) + b.y * ratio;
+			}
+		}
+		return vertical.back().y;
+	}
+
+	// Builds the 3D alignment curve from the horizontal (plan) and vertical (profile) layers.
+	// `horizontalStations` holds the distance along the alignment of each horizontal vertex; when it is
+	// missing, the cumulative chord length of the horizontal polyline is used instead.
+	// The result has a vertex at every horizontal vertex and at every vertical vertex, merged by distance
+	// along, so that profile breakpoints between two plan vertices (for example a crest curve on a straight)
+	// are kept.
 	inline std::vector<glm::dvec3> Convert2DAlignmentsTo3D(
 		const std::vector<glm::dvec3> &horizontal,
-		const std::vector<glm::dvec3> &vertical)
+		const std::vector<glm::dvec3> &vertical,
+		const std::vector<double> &horizontalStations = {})
 	{
 
 		std::vector<glm::dvec3> curve3D;
@@ -275,46 +309,84 @@ namespace bimGeometry
 			return curve3D; // Return empty if no valid alignment
 		}
 
-		double length = 0.0;
-		double lastX = horizontal[0].x;
-		double lastY = horizontal[0].y;
-
-		for (const auto &ptH : horizontal)
+		std::vector<double> stations = horizontalStations;
+		if (stations.size() != horizontal.size())
 		{
-			double dx = ptH.x - lastX;
-			double dy = ptH.y - lastY;
-			length += std::sqrt(dx * dx + dy * dy);
-			lastX = ptH.x;
-			lastY = ptH.y;
-
-			double altitude = 0.0;
-			double lastAlt = vertical[0].y;
-			double lastVx = vertical[0].x;
-			bool found = false;
-
-			for (size_t i = 1; i < vertical.size(); ++i)
+			stations.assign(horizontal.size(), 0.0);
+			for (size_t i = 1; i < horizontal.size(); ++i)
 			{
-				const auto &ptV = vertical[i];
-				if (ptV.x >= length)
+				double dx = horizontal[i].x - horizontal[i - 1].x;
+				double dy = horizontal[i].y - horizontal[i - 1].y;
+				stations[i] = stations[i - 1] + std::sqrt(dx * dx + dy * dy);
+			}
+		}
+
+		size_t v = 0;
+		for (size_t i = 0; i < horizontal.size(); ++i)
+		{
+			if (i > 0)
+			{
+				// Vertical vertices strictly between the previous horizontal vertex and this one
+				double s0 = stations[i - 1];
+				double s1 = stations[i];
+				while (v < vertical.size() && vertical[v].x <= s0 + EPS_BIG)
 				{
-					double ratio = (length - lastVx) / (ptV.x - lastVx);
-					altitude = lastAlt * (1.0 - ratio) + ptV.y * ratio;
-					found = true;
-					break;
+					v++;
 				}
-				lastAlt = ptV.y;
-				lastVx = ptV.x;
+				double lastInserted = s0;
+				while (v < vertical.size() && vertical[v].x < s1 - EPS_BIG)
+				{
+					double s = vertical[v].x;
+					if (s > lastInserted + EPS_BIG)
+					{
+						double ratio = (s - s0) / (s1 - s0);
+						glm::dvec3 pt = horizontal[i - 1] * (1.0 - ratio) + horizontal[i] * ratio;
+						curve3D.emplace_back(pt.x, VerticalElevationAt(vertical, s), -pt.y);
+						lastInserted = s;
+					}
+					v++;
+				}
 			}
 
-			if (!found)
-			{
-				altitude = vertical.back().y; // If length exceeds vertical range, use last known altitude
-			}
-
-			curve3D.emplace_back(ptH.x, altitude, -ptH.y);
+			const auto &ptH = horizontal[i];
+			curve3D.emplace_back(ptH.x, VerticalElevationAt(vertical, stations[i]), -ptH.y);
 		}
 
 		return curve3D;
+	}
+
+	// Distance along the alignment of every vertex of the horizontal layer, given its segments as polylines.
+	// Within each segment the vertices are spaced by their chords, scaled so that the segment adds up to its
+	// nominal length (`segmentLengths[j]`, ignored when not positive). Gaps between segments add nothing.
+	inline std::vector<double> GetAlignmentStations(
+		const std::vector<std::vector<glm::dvec3>> &segments,
+		const std::vector<double> &segmentLengths)
+	{
+		std::vector<double> stations;
+		double station = 0.0;
+		for (size_t j = 0; j < segments.size(); ++j)
+		{
+			const auto &pts = segments[j];
+			double chords = 0.0;
+			for (size_t k = 1; k < pts.size(); ++k)
+			{
+				chords += glm::distance(glm::dvec2(pts[k]), glm::dvec2(pts[k - 1]));
+			}
+			double scale = 1.0;
+			if (j < segmentLengths.size() && segmentLengths[j] > 0 && chords > EPS_BIG)
+			{
+				scale = segmentLengths[j] / chords;
+			}
+			for (size_t k = 0; k < pts.size(); ++k)
+			{
+				if (k > 0)
+				{
+					station += glm::distance(glm::dvec2(pts[k]), glm::dvec2(pts[k - 1])) * scale;
+				}
+				stations.push_back(station);
+			}
+		}
+		return stations;
 	}
 
 	inline Curve GetEllipseCurve(float radiusX, float radiusY, int numSegments, glm::dmat3 placement = glm::dmat3(1), double startRad = 0, double endRad = CONST_PI * 2, bool swap = true, bool normalToCenterEnding = false)
@@ -416,11 +488,24 @@ namespace bimGeometry
 		return c;
 	}
 
-	inline std::vector<glm::dvec2> SolveParabola(uint16_t segments, [[maybe_unused]] glm::dvec2 startPoint, double HorizontalLength, double StartHeight, double StartGradient, double EndGradient)
+	// Points of a parabolic vertical curve, `segments` chords or more. With `maxSagitta` > 0, the chords are made short
+	// enough that none deviates from the parabola by more than `maxSagitta`: the sagitta of a chord of horizontal
+	// length h is |g1 - g0| * h^2 / (8 * L). The number of chords is capped at `maxSegments`.
+	inline std::vector<glm::dvec2> SolveParabola(uint16_t segments, [[maybe_unused]] glm::dvec2 startPoint, double HorizontalLength, double StartHeight, double StartGradient, double EndGradient, double maxSagitta = 0, uint16_t maxSegments = 4096)
 	{
 		std::vector<glm::dvec2> points;
 
 		double R = HorizontalLength / (EndGradient - StartGradient);
+
+		const double curvature = HorizontalLength > 0 ? std::abs(EndGradient - StartGradient) / HorizontalLength : 0;
+		if (maxSagitta > 0 && curvature > 0)
+		{
+			const double needed = std::ceil(HorizontalLength / std::sqrt(8 * maxSagitta / curvature));
+			if (needed > segments)
+			{
+				segments = static_cast<uint16_t>(std::min<double>(needed, std::max(segments, maxSegments)));
+			}
+		}
 
 		for (double i = 0; i <= segments; i++)
 		{
@@ -433,101 +518,44 @@ namespace bimGeometry
 		return points;
 	}
 
+	// Points of a clothoid (Euler spiral) segment: its curvature varies linearly with length, from
+	// 1 / StartRadiusOfCurvature to 1 / EndRadiusOfCurvature (radius 0 = infinite, positive = counter-clockwise).
+	// The heading is theta(s) = theta0 + k0 * s + (k1 - k0) * s^2 / (2 * L), and the position is integrated from it, so spirals
+	// that start or end on a finite radius (ovoid transitions) and both turn directions follow the same formula.
+	// Returns segments + 1 points, evenly spaced along the length.
 	inline std::vector<glm::dvec2> SolveClothoid(uint16_t segments, glm::dvec2 startPoint, double ifcStartDirection, double StartRadiusOfCurvature, double EndRadiusOfCurvature, double SegmentLength)
 	{
 		std::vector<glm::dvec2> points;
 
-		bool inverse = false;
-		if (abs(StartRadiusOfCurvature) > abs(EndRadiusOfCurvature))
+		const double k0 = StartRadiusOfCurvature == 0 ? 0.0 : 1.0 / StartRadiusOfCurvature;
+		const double k1 = EndRadiusOfCurvature == 0 ? 0.0 : 1.0 / EndRadiusOfCurvature;
+		const double dk = SegmentLength > 0 ? (k1 - k0) / SegmentLength : 0.0;
+		auto heading = [&](double s)
+		{ return ifcStartDirection + k0 * s + 0.5 * dk * s * s; };
+
+		// 5-point Gauss-Legendre on sub-intervals of at most 5 m
+		static const double gaussX[5] = {0.0, -0.5384693101056831, 0.5384693101056831, -0.9061798459386640, 0.9061798459386640};
+		static const double gaussW[5] = {0.5688888888888889, 0.4786286704993665, 0.4786286704993665, 0.2369268850561891, 0.2369268850561891};
+
+		const int numChords = std::max<int>(segments, 1);
+		const double chord = SegmentLength / numChords;
+		const int numSub = std::max(1, static_cast<int>(std::ceil(std::abs(chord) / 5.0)));
+		const double h = chord / numSub;
+
+		glm::dvec2 pt = startPoint;
+		points.push_back(pt);
+		for (int c = 0; c < numChords; c++)
 		{
-			inverse = true;
-		}
-    
-		double A = sqrt(abs(EndRadiusOfCurvature - StartRadiusOfCurvature) * SegmentLength);
-		double Api = A * sqrt(CONST_PI);
-		double uMax = SegmentLength / Api;
-
-
-		double vSin = 0;
-		double vCos = 0;
-
-		glm::dvec2 DirectionX(
-			glm::cos(ifcStartDirection),
-			glm::sin(ifcStartDirection));
-		glm::dvec2 DirectionY(
-			-glm::sin(ifcStartDirection),
-			glm::cos(ifcStartDirection));
-
-		if (EndRadiusOfCurvature < 0 || StartRadiusOfCurvature < 0)
-		{
-			DirectionY.x = -DirectionY.x;
-			DirectionY.y = -DirectionY.y;
-		}
-
-		if (inverse)
-		{
-			DirectionX.x = -DirectionX.x;
-			DirectionX.y = -DirectionX.y;
-		}
-
-		double def = 2000;
-		double dif = def / segments;
-		double count = 0;
-		double tram = uMax / (def - 1);
-		glm::dvec2 end(0, 0);
-		glm::dvec2 prev(0, 0);
-		glm::dvec2 endDir;
-		for (double c = 1; c < def + 1; c++)
-		{
-			prev = end;
-			end = startPoint + Api * (DirectionX * vCos + DirectionY * vSin);
-			if (c == def || c == 1 || count >= dif)
+			for (int k = 0; k < numSub; k++)
 			{
-				points.push_back(end);
-				count = 0;
+				const double mid = (c * numSub + k + 0.5) * h;
+				for (int g = 0; g < 5; g++)
+				{
+					const double theta = heading(mid + 0.5 * h * gaussX[g]);
+					pt += 0.5 * h * gaussW[g] * glm::dvec2(std::cos(theta), std::sin(theta));
+				}
 			}
-			if (c == def)
-			{
-				endDir = prev - end;
-			}
-			double val = c * tram;
-			vSin += sin(CONST_PI * ((A * val * val) / (2 * abs(A)))) * tram;
-			vCos += cos(CONST_PI * ((A * val * val) / (2 * abs(A)))) * tram;
-			count++;
-		}
-
-		if (inverse)
-		{
-			DirectionX.x = -DirectionX.x;
-			DirectionX.y = -DirectionX.y;
-
-			glm::dvec2 newDirectionX(
-				endDir.x,
-				endDir.y);
-			glm::dvec2 newDirectionY(
-				-endDir.y,
-				endDir.x);
-
-			if (EndRadiusOfCurvature < 0 || StartRadiusOfCurvature < 0)
-			{
-				newDirectionY.x = -newDirectionY.x;
-				newDirectionY.y = -newDirectionY.y;
-			}
-
-			newDirectionX = glm::normalize(newDirectionX);
-			newDirectionY = glm::normalize(newDirectionY);
-
-			for (uint32_t i = 0; i < points.size(); i++)
-			{
-				double xx = points[i].x - end.x;
-				double yy = points[i].y - end.y;
-				double dx = xx * newDirectionX.x + yy * newDirectionX.y;
-				double dy = xx * newDirectionY.x + yy * newDirectionY.y;
-				double newDx = startPoint.x + DirectionX.x * dx + DirectionY.x * dy;
-				double newDy = startPoint.y + DirectionX.y * dx + DirectionY.y * dy;
-				points[i].x = newDx;
-				points[i].y = newDy;
-			}
+			points.push_back(pt);
 		}
 
 		return points;
