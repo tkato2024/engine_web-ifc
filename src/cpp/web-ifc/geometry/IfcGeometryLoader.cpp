@@ -1792,7 +1792,9 @@ namespace webifc::geometry
     ComputeCurveParams params;
     params.dimensions = dimensions;
     params.edge = edge;
-    ComputeCurve(expressID, curve, params);
+    const uint32_t lineType = _loader.GetLineType(expressID);
+    params.applyParentPlacement = lineType == schema::IFCCURVESEGMENT;
+    ComputeCurve(expressID, curve, params, lineType);
     return curve;
   }
 
@@ -2188,8 +2190,12 @@ namespace webifc::geometry
 
   void IfcGeometryLoader::ComputeCurve(uint32_t expressID, IfcCurve &curve, const ComputeCurveParams& params) const
   {
+    ComputeCurve(expressID, curve, params, _loader.GetLineType(expressID));
+  }
+
+  void IfcGeometryLoader::ComputeCurve(uint32_t expressID, IfcCurve &curve, const ComputeCurveParams& params, uint32_t lineType) const
+  {
     spdlog::debug("[ComputeCurve({})]", expressID);
-    auto lineType = _loader.GetLineType(expressID);
     switch (lineType)
     {
     case schema::IFCPOLYLINE:
@@ -2231,8 +2237,9 @@ namespace webifc::geometry
       for (size_t ii = 0; ii < segments.size(); ++ii)
       {
           uint32_t segmentId = _loader.GetRefArgument(segments[ii]);
-          ComputeCurve(segmentId, curve, params);
-          
+          ComputeCurveParams segmentParams(params);
+          segmentParams.applyParentPlacement = false;
+          ComputeCurve(segmentId, curve, segmentParams);
         #ifdef DEBUG_DUMP_SVG
           dump::DumpCurveToHtml(curve.points, "dumpCurve.html");
         #endif
@@ -2292,6 +2299,16 @@ namespace webifc::geometry
               vector = glm::dvec3(1, 0, 0);
               placement = glm::dvec3(0, 0, 0);
           }
+          else if (params.ignoreLineDirection)
+          {
+              // Length trims are physical distances; parameter trims use the IfcVector scale.
+              const double magnitude = params.trimStart.trimType == TRIM_BY_PARAMETER ? glm::length(vector) : 1.0;
+              vector = glm::dvec3(magnitude, 0, 0);
+          }
+          else if (params.trimStart.trimType == TRIM_BY_LENGTH && glm::length(vector) > 1e-12)
+          {
+              vector = glm::normalize(vector);
+          }
 
           if (condition)
           {
@@ -2344,6 +2361,12 @@ namespace webifc::geometry
               const double magnitude = params.trimStart.trimType == TRIM_BY_PARAMETER ? glm::length(vector) : 1.0;
               vector = glm::dvec3(magnitude, 0, 0);
               placement = glm::dvec3(0, 0, 0);
+          }
+          else if (params.ignoreLineDirection)
+          {
+              // Length trims are physical distances; parameter trims use the IfcVector scale.
+              const double magnitude = params.trimStart.trimType == TRIM_BY_PARAMETER ? glm::length(vector) : 1.0;
+              vector = glm::dvec3(magnitude, 0, 0);
           }
           else if (params.trimStart.trimType == TRIM_BY_LENGTH && glm::length(vector) > 1e-12)
           {
@@ -2871,7 +2894,9 @@ namespace webifc::geometry
         for (size_t ii = 0; ii < segmentTokens.size(); ++ii)
         {
             uint32_t segmentId = _loader.GetRefArgument(segmentTokens[ii]);
-            ComputeCurve(segmentId, gradientCurve, params);// dimensions, edge, sameSense, trimSense);
+            ComputeCurveParams segmentParams(params);
+            segmentParams.applyParentPlacement = false;
+            ComputeCurve(segmentId, gradientCurve, segmentParams);// dimensions, edge, sameSense, trimSense);
         }
 #ifdef DEBUG_DUMP_SVG
         dump::DumpCurveToHtml(gradientCurve.points, "GradientCurve.html");
@@ -3006,7 +3031,16 @@ namespace webifc::geometry
 
       _loader.MoveToArgumentOffset(expressID, 1);
       uint32_t placementID = _loader.GetRefArgument();
-      
+      const uint32_t placementType = _loader.GetLineType(placementID);
+      const bool is2DPlacement = placementType == schema::IFCAXIS2PLACEMENT2D;
+      std::optional<glm::dmat4> placementMatrix;
+      auto getSegmentPlacement = [&]() -> const glm::dmat4& {
+          if (!placementMatrix)
+          {
+              placementMatrix = GetLocalPlacement(placementID);
+          }
+          return *placementMatrix;
+      };
       // SegmentStart:    TYPE IfcCurveMeasureSelect = SELECT(IfcLengthMeasure, IfcParameterValue);
       _loader.MoveToArgumentOffset(expressID, 2);
 
@@ -3039,82 +3073,108 @@ namespace webifc::geometry
       segmentParams.trimEnd = endTrim;
       segmentParams.hasTrim = true;
       size_t curvePointsOffset = curve.points.size();
-      size_t segmentStartTangentsOffset = curve.segmentStartTangents.size();
       glm::dvec3 previousEndTangent = curve.endTangent;
-      
-      segmentParams.ignorePlacement = true;
+      segmentParams.ignorePlacement = params.ignorePlacement || !params.applyParentPlacement;
+      if (!segmentParams.ignorePlacement && _loader.GetLineType(ParentCurveID) == schema::IFCLINE)
+      {
+          _loader.MoveToArgumentOffset(ParentCurveID, 1);
+          glm::dvec3 parentDirection = GetVector(_loader.GetRefArgument());
+          const glm::dmat4& segmentPlacement = getSegmentPlacement();
+          glm::dvec3 placementDirection(segmentPlacement[0].x, segmentPlacement[0].y, segmentPlacement[0].z);
+          if (glm::length(parentDirection) > 1e-12 && glm::length(placementDirection) > 1e-12)
+          {
+              parentDirection = glm::normalize(parentDirection);
+              placementDirection = glm::normalize(placementDirection);
+              segmentParams.ignoreLineDirection = glm::dot(parentDirection, placementDirection) > 1.0 - 1e-10;
+          }
+      }
       segmentParams.dimensions = 3;
       segmentParams.edge = false;
       segmentParams.sameSense = -1;
       segmentParams.trimSense = trimSense;
 
-      ComputeCurve(ParentCurveID, curve, segmentParams);
+      // Keep the trimmed start even if it coincides with the previous endpoint before placement.
+      IfcCurve segment;
+      ComputeCurve(ParentCurveID, segment, segmentParams);
+      auto& currentSegmentPoints = segment.points;
+      if (currentSegmentPoints.empty())
+      {
+          spdlog::error("[ComputeCurve()] IFCCURVESEGMENT {} has empty parent curve {}", expressID, ParentCurveID);
+          break;
+      }
+      curve.endTangent = segment.endTangent;
+      if (curve.endTangent == glm::dvec3(0))
+      {
+          // Use the last nonzero chord when the parent provides no analytic end tangent.
+          for (size_t i = currentSegmentPoints.size() - 1; i > 0; --i)
+          {
+              const glm::dvec3 chord = currentSegmentPoints.back() - currentSegmentPoints[i - 1];
+              if (glm::length(chord) > 1e-12)
+              {
+                  curve.endTangent = glm::normalize(chord);
+                  break;
+              }
+          }
+      }
+      glm::dmat3 tangentRotation(1.0);
       
       bool applyOwnPlacement = true;
       if (params.ignorePlacement) {
           applyOwnPlacement = false;
       }
 
-      std::vector<glm::dvec3> currentSegmentPoints(curve.points.begin() + curvePointsOffset, curve.points.end());
-      if (currentSegmentPoints.empty())
+      glm::dvec3 currentStartTangent(0);
+      if (currentSegmentPoints.size() > 1)
       {
-          spdlog::error("[ComputeCurve()] IFCCURVESEGMENT {} has empty parent curve {}", expressID, ParentCurveID);
-          break;
+          currentStartTangent = currentSegmentPoints[1] - currentSegmentPoints[0];
+          if (!segment.segmentStartTangents.empty())
+          {
+              currentStartTangent = segment.segmentStartTangents.front();
+          }
+      }
+
+      bool applyOwnPlacementRotation = true;
+      const bool usesContinuity = Transition.compare("CONTINUOUS") == 0 ||
+          Transition.compare("CONTSAMEGRADIENT") == 0 ||
+          Transition.compare("CONTSAMEGRADIENTSAMECURVATURE") == 0;
+      if (curvePointsOffset == 0 && params.applyParentPlacement && is2DPlacement && usesContinuity && currentSegmentPoints.size() > 1)
+      {
+          const glm::dmat4& placement = getSegmentPlacement();
+          glm::dvec3 placementDirection(placement[0].x, placement[0].y, placement[0].z);
+          if (glm::length(currentStartTangent) > 1e-12 && glm::length(placementDirection) > 1e-12)
+          {
+              const glm::dvec3 startTangent = glm::normalize(currentStartTangent);
+              placementDirection = glm::normalize(placementDirection);
+              applyOwnPlacementRotation = glm::dot(startTangent, placementDirection) <= 1.0 - 1e-8;
+          }
       }
 
       if (applyOwnPlacement)
       {
-          // Align the trimmed segment start with Placement.Location and Placement.RefDirection.
-          glm::dmat4 placement = GetLocalPlacement(placementID);
-          glm::dvec3 targetOrigin = glm::dvec3(placement[3]);
-          glm::dvec3 targetTangent = glm::normalize(glm::dvec3(placement[0]));
-          glm::dvec3 currentSegmentStart = currentSegmentPoints[0];
-          glm::dvec3 currentStartTangent = glm::dvec3(1.0, 0.0, 0.0);
-          if (curve.segmentStartTangents.size() > segmentStartTangentsOffset)
+          glm::dmat4 placement = getSegmentPlacement();
+          if (!applyOwnPlacementRotation)
           {
-              currentStartTangent = curve.segmentStartTangents.back();
+              // The parent already carries the segment's start orientation.
+              placement[0] = glm::dvec4(1, 0, 0, 0);
+              placement[1] = glm::dvec4(0, 1, 0, 0);
+              placement[2] = glm::dvec4(0, 0, 1, 0);
           }
-          else if (currentSegmentPoints.size() > 1)
+          if (!params.applyParentPlacement && currentSegmentPoints.size() > 1)
           {
-              glm::dvec3 chord = currentSegmentPoints[1] - currentSegmentPoints[0];
-              if (glm::length(chord) > EPS_SMALL)
-              {
-                  currentStartTangent = glm::normalize(chord);
-              }
+              // Align the trimmed start tangent with the local X axis before applying Placement.
+              const double startAngle = std::atan2(currentStartTangent.y, currentStartTangent.x);
+              placement = glm::rotate(placement, -startAngle, glm::dvec3(0, 0, 1));
           }
-
-          glm::dmat3 rotation(1.0);
-          double tangentDot = glm::clamp(glm::dot(currentStartTangent, targetTangent), -1.0, 1.0);
-          glm::dvec3 rotationAxis = glm::cross(currentStartTangent, targetTangent);
-          if (glm::length(rotationAxis) <= EPS_SMALL && tangentDot < 0.0)
+          const glm::dvec3 parentCurveStart = currentSegmentPoints.front();
+          for (auto& point : currentSegmentPoints)
           {
-              rotationAxis = glm::cross(currentStartTangent, glm::dvec3(0.0, 0.0, 1.0));
-              if (glm::length(rotationAxis) <= EPS_SMALL)
-              {
-                  rotationAxis = glm::cross(currentStartTangent, glm::dvec3(0.0, 1.0, 0.0));
-              }
-          }
-          if (glm::length(rotationAxis) > EPS_SMALL)
-          {
-              double angle = std::acos(tangentDot);
-              rotation = glm::dmat3(glm::rotate(glm::dmat4(1.0), angle, glm::normalize(rotationAxis)));
+              point = glm::dvec3(placement * glm::dvec4(point - parentCurveStart, 1.0));
           }
 
-          for (size_t i = 0; i < currentSegmentPoints.size(); ++i)
-          {
-              glm::dvec3& point = currentSegmentPoints[i];
-              glm::dvec3 relativePoint = point - currentSegmentStart;
-              point = rotation * relativePoint + targetOrigin;
-          }
-
-          // Update tangents to the aligned segment frame.
-          glm::dvec3& tangent = curve.endTangent;
-          tangent = rotation * tangent;
-          if (curve.segmentStartTangents.size() > segmentStartTangentsOffset)
-          {
-              curve.segmentStartTangents.back() = rotation * curve.segmentStartTangents.back();
-          }
-
+          // Update the end tangent of the composite curve
+          tangentRotation = glm::dmat3(placement);
+          curve.endTangent = tangentRotation * curve.endTangent;
+          currentStartTangent = tangentRotation * currentStartTangent;
       }
 
       if (curvePointsOffset > 0)
@@ -3125,66 +3185,86 @@ namespace webifc::geometry
           bool connectTranslate = false;
           if ((Transition.compare("CONTSAMEGRADIENTSAMECURVATURE") == 0 || Transition.compare("CONTSAMEGRADIENT") == 0))
           {
+              // apply Transition Logic (Enforcing G1/G2 Continuity)
               connectTranslate = true;
-              if (currentSegmentPoints.size() > 1 &&
-                  glm::length(previousEndTangent) > EPS_SMALL)
+              if (currentSegmentPoints.size() > 1)
               {
                   glm::dvec3 currentSegmentStart = currentSegmentPoints[0];
-                  glm::dvec3 currentStartTangent = glm::normalize(currentSegmentPoints[1] - currentSegmentPoints[0]);
-                  if (curve.segmentStartTangents.size() > segmentStartTangentsOffset)
-                  {
-                      currentStartTangent = curve.segmentStartTangents.back();  // exact start tangent
-                  }
 
-                  glm::dvec3 targetTangent = glm::normalize(previousEndTangent);
-                  glm::dmat3 rotation(1.0);
-                  double tangentDot = glm::clamp(glm::dot(currentStartTangent, targetTangent), -1.0, 1.0);
-                  glm::dvec3 rotationAxis = glm::cross(currentStartTangent, targetTangent);
-                  if (glm::length(rotationAxis) <= EPS_SMALL && tangentDot < 0.0)
+                  // Rotate the start tangent onto the previous end tangent in 3D: after Placement the
+                  // tangents can leave the XY plane, where an angle about Z is undefined.
+                  glm::dmat3 rotation_matrix = glm::dmat3(1.0);
+                  if (glm::length(currentStartTangent) > 1e-12 && glm::length(previousEndTangent) > 1e-12)
                   {
-                      rotationAxis = glm::cross(currentStartTangent, glm::dvec3(0.0, 0.0, 1.0));
-                      if (glm::length(rotationAxis) <= EPS_SMALL)
+                      const glm::dvec3 from = glm::normalize(currentStartTangent);
+                      const glm::dvec3 to = glm::normalize(previousEndTangent);
+                      glm::dvec3 axis = glm::cross(from, to);
+                      // atan2 keeps nearly parallel tangents at a nearly zero angle, unlike acos of the dot product.
+                      const double angle = std::atan2(glm::length(axis), glm::dot(from, to));
+                      if (glm::length(axis) <= 1e-12 && glm::dot(from, to) < 0)
                       {
-                          rotationAxis = glm::cross(currentStartTangent, glm::dvec3(0.0, 1.0, 0.0));
+                          // Opposite tangents: any axis perpendicular to them gives the half turn.
+                          axis = glm::cross(from, glm::dvec3(0, 0, 1));
+                          if (glm::length(axis) <= 1e-12)
+                          {
+                              axis = glm::cross(from, glm::dvec3(0, 1, 0));
+                          }
+                      }
+                      if (glm::length(axis) > 1e-12)
+                      {
+                          rotation_matrix = glm::dmat3(glm::rotate(glm::dmat4(1.0), angle, glm::normalize(axis)));
                       }
                   }
-                  if (glm::length(rotationAxis) > EPS_SMALL)
-                  {
-                      double angle = std::acos(tangentDot);
-                      rotation = glm::dmat3(glm::rotate(glm::dmat4(1.0), angle, glm::normalize(rotationAxis)));
-                  }
+                  tangentRotation = rotation_matrix * tangentRotation;
 
+                  // Apply Rotation and Translation to all points
                   for (size_t i = 0; i < currentSegmentPoints.size(); ++i)
                   {
                       glm::dvec3& point = currentSegmentPoints[i];
+
+                      // TRANSLATE points to the origin for rotation (Rotation must be around currentSegmentStart)
                       glm::dvec3 relativePoint = point - currentSegmentStart;
-                      point = rotation * relativePoint + currentSegmentStart;
+
+                      // ROTATE the points around currentSegmentStart
+                      glm::dvec3 rotatedPoint = rotation_matrix * relativePoint;
+
+                      // TRANSLATE to final position (snap start point to P_prev)
+                      point = rotatedPoint + previousSegmentEndPoint;
                   }
 
-                  curve.endTangent = rotation * curve.endTangent;
-                  if (curve.segmentStartTangents.size() > segmentStartTangentsOffset)
-                  {
-                      curve.segmentStartTangents.back() = rotation * curve.segmentStartTangents.back();
-                  }
+                  // Update the end tangent of the composite curve
+                  curve.endTangent = rotation_matrix * curve.endTangent;
               }
           }
 
-          if ((Transition.compare("CONTINUOUS") == 0 || connectTranslate))
+		  if ((Transition.compare("CONTINUOUS") == 0 || connectTranslate) )  // will be done below anyway
           {
+              // Connect previous segment's end point to current segments start point
               glm::dvec3 currentSegmentStartPoint = currentSegmentPoints[0];
+
+              // Compute the necessary translation to align the current segment's start point with the previous segment's end point.
               glm::dvec3 translation = previousSegmentEndPoint - currentSegmentStartPoint;
 
+              // Apply translation to all points of the current segment
               for (size_t i = 0; i < currentSegmentPoints.size(); ++i)
               {
                   currentSegmentPoints[i] += translation;
               }
           }
       }
-      
-      // Re-write the globally aligned points back into the main curve storage
-      for (size_t i = 0; i < currentSegmentPoints.size(); ++i)
+
+      for (const auto& tangent : segment.segmentStartTangents)
       {
-          curve.points[curvePointsOffset + i] = currentSegmentPoints[i];
+          curve.segmentStartTangents.push_back(tangentRotation * tangent);
+      }
+
+      // Add a shared endpoint only once and base arc indices on the resulting start index.
+      curve.Add(currentSegmentPoints.front());
+      const size_t segmentStartIndex = curve.points.size() - 1;
+      curve.points.insert(curve.points.end(), currentSegmentPoints.begin() + 1, currentSegmentPoints.end());
+      for (uint32_t index : segment.arcSegments)
+      {
+          curve.arcSegments.push_back(segmentStartIndex + index);
       }
 
       break;
@@ -3896,7 +3976,7 @@ namespace webifc::geometry
       profile.isConvex = true;
 
       _loader.MoveToArgumentOffset(expressID, 2);
-      uint32_t placementID = _loader.GetRefArgument();
+      uint32_t placementID = _loader.GetOptionalRefArgument();
       double xdim = _loader.GetDoubleArgument();
       double ydim = _loader.GetDoubleArgument();
       double roundingRadius = 0.0;
@@ -3932,7 +4012,7 @@ namespace webifc::geometry
       profile.isConvex = true;
 
       _loader.MoveToArgumentOffset(expressID, 2);
-      uint32_t placementID = _loader.GetRefArgument();
+      uint32_t placementID = _loader.GetOptionalRefArgument();
       double xdim = _loader.GetDoubleArgument();
       double ydim = _loader.GetDoubleArgument();
       double thickness = _loader.GetDoubleArgument();
@@ -3992,7 +4072,7 @@ namespace webifc::geometry
       profile.isConvex = true;
 
       _loader.MoveToArgumentOffset(expressID, 2);
-      uint32_t placementID = _loader.GetRefArgument();
+      uint32_t placementID = _loader.GetOptionalRefArgument();
       double radiusX = _loader.GetDoubleArgument();
       double radiusY = _loader.GetDoubleArgument();
 
@@ -4467,7 +4547,7 @@ namespace webifc::geometry
       profile.isConvex = true;
 
       _loader.MoveToArgumentOffset(expressID, 2);
-      uint32_t placementID = _loader.GetRefArgument();
+      uint32_t placementID = _loader.GetOptionalRefArgument();
       double bottomXDim = _loader.GetDoubleArgument();
       double topXDim = _loader.GetDoubleArgument();
       double yDim = _loader.GetDoubleArgument();
