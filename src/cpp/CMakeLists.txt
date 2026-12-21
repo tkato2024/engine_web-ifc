@@ -37,7 +37,7 @@ set(FETCHCONTENT_UPDATES_DISCONNECTED ON)
 
 # download the external projects and save their paths
 Message("Downloading FastFloat")
-FetchContent_Declare(fastfloat GIT_REPOSITORY "https://github.com/fastfloat/fast_float" GIT_TAG "7b546290044a3ad1f44ca7a36f42356048cc4f57" SOURCE_SUBDIR "../")
+FetchContent_Declare(fastfloat GIT_REPOSITORY "https://github.com/fastfloat/fast_float" GIT_TAG "dd25733fc73159330a883da357632ca517e17703" SOURCE_SUBDIR "../")
 FetchContent_MakeAvailable(fastfloat)
 
 Message("Downloading TinyNURBS")
@@ -242,6 +242,7 @@ if(NOT EMSCRIPTEN)
 		"./test/malformed_input_test.cpp"
 		"./test/schema_type_metadata_test.cpp"
 		"./test/surface_curve_swept_area_test.cpp"
+		"./test/profile_position_test.cpp"
 		"./test/touching_face_bounds_test.cpp"
 		"./test/parabola_sagitta_test.cpp"
 		"./test/bspline_curve_test.cpp"
